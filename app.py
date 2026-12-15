@@ -10,22 +10,21 @@ from faster_whisper import WhisperModel
 import arabic_reshaper
 from bidi.algorithm import get_display
 
-# تحديد مسار الأدوات المدمجة داخل البرنامج المحلي (ffmpeg & ffprobe)
 BASE_DIR = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
 FFMPEG_BIN = os.path.join(BASE_DIR, "ffmpeg.exe") if os.path.exists(os.path.join(BASE_DIR, "ffmpeg.exe")) else "ffmpeg"
 FFPROBE_BIN = os.path.join(BASE_DIR, "ffprobe.exe") if os.path.exists(os.path.join(BASE_DIR, "ffprobe.exe")) else "ffprobe"
 
 st.set_page_config(page_title="مونتاج العزاء الحسيني", layout="centered")
 
-st.title("🏴 مونتاج العزاء الحسيني (النسخة المحلية)")
-st.write("يعمل التطبيق محلياً بالكامل على جهازك بدون إنترنت وبدون قيود على حجم الفيديو.")
+st.title("🏴 مونتاج العزاء الحسيني (النسخة الخفيفة)")
+st.write("نسخة محسّنة للعمل السريع على الأجهزة المتوسطة بدون إنترنت وبدون قيود حجم.")
 
 uploaded_file = st.file_uploader("اختر فيديو المجلس أو اللطمية من جهازك (MP4, MOV, MKV)", type=["mp4", "mov", "mkv"])
 
 option = st.radio(
     "اختر تصنيف المونتاج المطلوب:",
     (
-        "انستقرام (ريلز 9:16 - الفيديو كامل بدون قص + زووم سينمائي + كتابة الأبيات)",
+        "انستقرام (ريلز 9:16 - الفيديو كامل بدون قص + فلتر سينمائي + كتابة الأبيات)",
         "يوتيوب (فيديو طويل 16:9 - اختيار ودمج أقوى الفقرات + تحسين الصوت)"
     )
 )
@@ -74,7 +73,8 @@ def format_srt_time(seconds):
 
 @st.cache_resource
 def load_whisper():
-    return WhisperModel("small", device="cpu", compute_type="int8")
+    # نموذج base خفيف وسريع جداً ومضبوط على نواتين لعدم إجهاد المعالج
+    return WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=2)
 
 def generate_arabic_srt(audio_file, srt_file):
     model = load_whisper()
@@ -89,7 +89,7 @@ def generate_arabic_srt(audio_file, srt_file):
 
 if uploaded_file is not None:
     if st.button("بدء المونتاج التلقائي 🚀"):
-        with st.spinner("جاري المعالجة محلياً على جهازك... يرجى الانتظار"):
+        with st.spinner("جاري المعالجة بسرعة عالية... يرجى الانتظار"):
             work_dir = tempfile.mkdtemp()
             video_path = os.path.join(work_dir, uploaded_file.name)
             with open(video_path, "wb") as f:
@@ -102,14 +102,15 @@ if uploaded_file is not None:
             output_path = os.path.join(work_dir, "output_azaa.mp4")
                 
             w, h, total_dur = get_video_info(video_path)
+            no_win = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
             
             if "انستقرام" in option:
                 crop_filter = "crop=ih*(9/16):ih," if w > h else ""
                 fade_out_start = max(1.0, total_dur - 1.0)
                 
+                # دقة 720x1280 بدلاً من 1080x1920 لتسريع المعالجة 3 أضعاف على أجهزة i3 مع الحفاظ على الوضوح
                 vf_base = (
-                    f"{crop_filter}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-                    f"zoompan=z='min(zoom+0.0005,1.12)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30,"
+                    f"{crop_filter}scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,"
                     f"eq=contrast=1.14:saturation=0.82:brightness=-0.03,"
                     f"fade=t=in:st=0:d=1,fade=t=out:st={fade_out_start}:d=1"
                 )
@@ -118,11 +119,11 @@ if uploaded_file is not None:
                 subprocess.run([
                     FFMPEG_BIN, "-y", "-i", video_path,
                     "-vf", vf_base, "-af", af_base,
-                    "-c:v", "libx264", "-preset", "fast", "-c:a", "aac", edited_raw
-                ], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", edited_raw
+                ], creationflags=no_win)
                 
             else:
-                subprocess.run([FFMPEG_BIN, "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "22050", "-ac", "1", audio_path], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                subprocess.run([FFMPEG_BIN, "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "22050", "-ac", "1", audio_path], creationflags=no_win)
                 moments = find_best_moments(audio_path, clip_duration=60, top_n=3)
                 temp_clips = []
                 for idx, (start, end) in enumerate(moments):
@@ -130,8 +131,8 @@ if uploaded_file is not None:
                     duration = end - start
                     subprocess.run([
                         FFMPEG_BIN, "-y", "-ss", str(start), "-i", video_path, "-t", str(duration),
-                        "-af", "loudnorm", "-c:v", "libx264", "-preset", "fast", "-c:a", "aac", clip_name
-                    ], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                        "-af", "loudnorm", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", clip_name
+                    ], creationflags=no_win)
                     temp_clips.append(clip_name)
                 
                 concat_file = os.path.join(work_dir, "concat_list.txt")
@@ -140,20 +141,19 @@ if uploaded_file is not None:
                         safe_c = c.replace("\\", "/")
                         f.write(f"file '{safe_c}'\n")
                 
-                subprocess.run([FFMPEG_BIN, "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", edited_raw], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                subprocess.run([FFMPEG_BIN, "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", edited_raw], creationflags=no_win)
 
             if add_captions and os.path.exists(edited_raw):
-                subprocess.run([FFMPEG_BIN, "-y", "-i", edited_raw, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", edited_audio], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                subprocess.run([FFMPEG_BIN, "-y", "-i", edited_raw, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", edited_audio], creationflags=no_win)
                 generate_arabic_srt(edited_audio, srt_path)
                 
-                # استخدام خط ويندوز العربي المدمج (Tahoma)
-                sub_style = "FontName=Tahoma,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H90000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=65"
+                sub_style = "FontName=Tahoma,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H90000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=55"
                 escaped_srt = srt_path.replace("\\", "/").replace(":", "\\:")
                 subprocess.run([
                     FFMPEG_BIN, "-y", "-i", edited_raw,
                     "-vf", f"subtitles='{escaped_srt}':force_style='{sub_style}'",
-                    "-c:a", "copy", output_path
-                ], creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                    "-preset", "ultrafast", "-c:a", "copy", output_path
+                ], creationflags=no_win)
             elif os.path.exists(edited_raw):
                 os.rename(edited_raw, output_path)
             
