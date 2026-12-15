@@ -24,8 +24,8 @@ jobs:
 
       - name: Download FFmpeg for Windows
         run: |
-          curl -L -o ffmpeg.zip https://gyan.dev
-          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_temp
+          curl.exe -L -o ffmpeg.zip https://gyan.dev
+          Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg_temp -Force
           $ffmpegExe = Get-ChildItem -Path ffmpeg_temp -Filter ffmpeg.exe -Recurse | Select-Object -First 1
           $ffprobeExe = Get-ChildItem -Path ffmpeg_temp -Filter ffprobe.exe -Recurse | Select-Object -First 1
           Copy-Item $ffmpegExe.FullName -Destination .
