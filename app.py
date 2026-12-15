@@ -1,6 +1,6 @@
 import streamlit as st
 import numpy as np
-from scipy.io import wavfile
+import wave
 import subprocess
 import tempfile
 import os
@@ -14,22 +14,22 @@ BASE_DIR = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
 FFMPEG_BIN = os.path.join(BASE_DIR, "ffmpeg.exe") if os.path.exists(os.path.join(BASE_DIR, "ffmpeg.exe")) else "ffmpeg"
 FFPROBE_BIN = os.path.join(BASE_DIR, "ffprobe.exe") if os.path.exists(os.path.join(BASE_DIR, "ffprobe.exe")) else "ffprobe"
 
-st.set_page_config(page_title="مونتاج العزاء الحسيني", layout="centered")
+st.set_page_config(page_title="مونتاج العزاء الحسيني Pro", layout="centered")
 
-st.title("🏴 مونتاج العزاء الحسيني (النسخة الخفيفة)")
-st.write("نسخة محسّنة للعمل السريع على الأجهزة المتوسطة بدون إنترنت وبدون قيود حجم.")
+st.title("🏴 مونتاج العزاء الحسيني (النسخة الاحترافية)")
+st.write("مضبوطة لمعالج Core i7 (دقة Full HD 1080p + ذكاء اصطناعي عالي الدقة لتفريغ الأبيات).")
 
 uploaded_file = st.file_uploader("اختر فيديو المجلس أو اللطمية من جهازك (MP4, MOV, MKV)", type=["mp4", "mov", "mkv"])
 
 option = st.radio(
     "اختر تصنيف المونتاج المطلوب:",
     (
-        "انستقرام (ريلز 9:16 - الفيديو كامل بدون قص + فلتر سينمائي + كتابة الأبيات)",
-        "يوتيوب (فيديو طويل 16:9 - اختيار ودمج أقوى الفقرات + تحسين الصوت)"
+        "انستقرام (ريلز 9:16 Full HD - الفيديو كامل بدون قص + زووم سينمائي + كتابة الأبيات)",
+        "يوتيوب (فيديو طويل 16:9 Full HD - اختيار ودمج أقوى الفقرات + تحسين الصوت)"
     )
 )
 
-add_captions = st.checkbox("كتابة أبيات الرادود تلقائياً على الفيديو", value=True)
+add_captions = st.checkbox("كتابة أبيات الرادود تلقائياً على الفيديو (دقة عالية)", value=True)
 
 def get_video_info(path):
     cmd = [FFPROBE_BIN, "-v", "quiet", "-print_format", "json", "-show_streams", path]
@@ -41,10 +41,13 @@ def get_video_info(path):
     return 1920, 1080, 0
 
 def find_best_moments(audio_path, clip_duration=60, top_n=3):
-    sr, y = wavfile.read(audio_path)
-    if len(y.shape) > 1:
-        y = y.mean(axis=1)
-    y = y.astype(np.float32)
+    with wave.open(audio_path, 'rb') as wf:
+        sr = wf.getframerate()
+        n_channels = wf.getnchannels()
+        frames = wf.readframes(wf.getnframes())
+        y = np.frombuffer(frames, dtype=np.int16).astype(np.float32)
+        if n_channels > 1:
+            y = y.reshape(-1, n_channels).mean(axis=1)
     
     total_seconds = len(y) // sr
     if total_seconds <= clip_duration:
@@ -73,8 +76,8 @@ def format_srt_time(seconds):
 
 @st.cache_resource
 def load_whisper():
-    # نموذج base خفيف وسريع جداً ومضبوط على نواتين لعدم إجهاد المعالج
-    return WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=2)
+    # نموذج small عالي الدقة مضبوط على 4 أنوية لمعالج i7
+    return WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=4)
 
 def generate_arabic_srt(audio_file, srt_file):
     model = load_whisper()
@@ -88,8 +91,8 @@ def generate_arabic_srt(audio_file, srt_file):
             f.write(f"{i}\n{start_t} --> {end_t}\n{bidi_text}\n\n")
 
 if uploaded_file is not None:
-    if st.button("بدء المونتاج التلقائي 🚀"):
-        with st.spinner("جاري المعالجة بسرعة عالية... يرجى الانتظار"):
+    if st.button("بدء المونتاج الاحترافي 🚀"):
+        with st.spinner("جاري المونتاج بدقة Full HD وتفريغ أبيات الرادود... يرجى الانتظار"):
             work_dir = tempfile.mkdtemp()
             video_path = os.path.join(work_dir, uploaded_file.name)
             with open(video_path, "wb") as f:
@@ -108,9 +111,10 @@ if uploaded_file is not None:
                 crop_filter = "crop=ih*(9/16):ih," if w > h else ""
                 fade_out_start = max(1.0, total_dur - 1.0)
                 
-                # دقة 720x1280 بدلاً من 1080x1920 لتسريع المعالجة 3 أضعاف على أجهزة i3 مع الحفاظ على الوضوح
+                # دقة Full HD 1080x1920 + زووم سينمائي ناعم + فلتر لوني داكن مهيّب
                 vf_base = (
-                    f"{crop_filter}scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,"
+                    f"{crop_filter}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+                    f"zoompan=z='min(zoom+0.0004,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30,"
                     f"eq=contrast=1.14:saturation=0.82:brightness=-0.03,"
                     f"fade=t=in:st=0:d=1,fade=t=out:st={fade_out_start}:d=1"
                 )
@@ -119,7 +123,7 @@ if uploaded_file is not None:
                 subprocess.run([
                     FFMPEG_BIN, "-y", "-i", video_path,
                     "-vf", vf_base, "-af", af_base,
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", edited_raw
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", edited_raw
                 ], creationflags=no_win)
                 
             else:
@@ -131,7 +135,7 @@ if uploaded_file is not None:
                     duration = end - start
                     subprocess.run([
                         FFMPEG_BIN, "-y", "-ss", str(start), "-i", video_path, "-t", str(duration),
-                        "-af", "loudnorm", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", clip_name
+                        "-af", "loudnorm", "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", clip_name
                     ], creationflags=no_win)
                     temp_clips.append(clip_name)
                 
@@ -147,20 +151,20 @@ if uploaded_file is not None:
                 subprocess.run([FFMPEG_BIN, "-y", "-i", edited_raw, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", edited_audio], creationflags=no_win)
                 generate_arabic_srt(edited_audio, srt_path)
                 
-                sub_style = "FontName=Tahoma,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H90000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=55"
+                sub_style = "FontName=Tahoma,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H95000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=70"
                 escaped_srt = srt_path.replace("\\", "/").replace(":", "\\:")
                 subprocess.run([
                     FFMPEG_BIN, "-y", "-i", edited_raw,
                     "-vf", f"subtitles='{escaped_srt}':force_style='{sub_style}'",
-                    "-preset", "ultrafast", "-c:a", "copy", output_path
+                    "-preset", "fast", "-crf", "20", "-c:a", "copy", output_path
                 ], creationflags=no_win)
             elif os.path.exists(edited_raw):
                 os.rename(edited_raw, output_path)
             
             if os.path.exists(output_path):
-                st.success("تم الانتهاء من المونتاج بنجاح! 🎉")
+                st.success("تم الانتهاء من المونتاج الاحترافي بنجاح! 🎉")
                 st.video(output_path)
                 with open(output_path, "rb") as f:
-                    st.download_button("حفظ الفيديو النهائي على جهازك 📥", f, file_name="azaa_montage.mp4")
+                    st.download_button("حفظ الفيديو النهائي على جهازك 📥", f, file_name="azaa_montage_pro.mp4")
             else:
                 st.error("حدث خطأ أثناء معالجة الفيديو.")
