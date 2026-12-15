@@ -23,7 +23,7 @@ uploaded_file = st.file_uploader("اختر فيديو المجلس أو اللط
 option = st.radio(
     "اختر تصنيف المونتاج المطلوب:",
     (
-        "انستقرام (ريلز 9:16 Full HD - الفيديو كامل بدون قص + زووم سينمائي + كتابة الأبيات)",
+        "انستقرام (ريلز 9:16 Full HD - الفيديو كامل بدون قص + فلتر سينمائي + كتابة الأبيات)",
         "يوتيوب (فيديو طويل 16:9 Full HD - اختيار ودمج أقوى الفقرات + تحسين الصوت)"
     )
 )
@@ -100,7 +100,6 @@ if uploaded_file is not None:
     if st.button("بدء المونتاج الاحترافي 🚀"):
         with st.spinner("جاري المونتاج بدقة Full HD وتفريغ أبيات الرادود... يرجى الانتظار"):
             work_dir = tempfile.mkdtemp()
-            # حفظ الفيديو باسم إنجليزي مؤقت لتجنب أي مشاكل مع المسارات العربية في ffmpeg
             ext = os.path.splitext(uploaded_file.name)[1] or ".mp4"
             video_path = os.path.join(work_dir, f"input_video{ext}")
             with open(video_path, "wb") as f:
@@ -119,19 +118,23 @@ if uploaded_file is not None:
                 crop_filter = "crop=ih*(9/16):ih," if w > h else ""
                 fade_out_start = max(1.0, total_dur - 1.0)
                 
+                # فلتر سينمائي مستقر وسريع جداً بدون zoompan
                 vf_base = (
                     f"{crop_filter}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-                    f"zoompan=z='min(zoom+0.0004,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30,"
                     f"eq=contrast=1.14:saturation=0.82:brightness=-0.03,"
                     f"fade=t=in:st=0:d=1,fade=t=out:st={fade_out_start}:d=1"
                 )
                 af_base = f"loudnorm,afade=t=in:st=0:d=1,afade=t=out:st={fade_out_start}:d=1"
                 
-                subprocess.run([
+                res = subprocess.run([
                     FFMPEG_BIN, "-y", "-i", video_path,
                     "-vf", vf_base, "-af", af_base,
                     "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", edited_raw
-                ], creationflags=no_win)
+                ], capture_output=True, text=True, encoding="utf-8", errors="ignore", creationflags=no_win)
+                
+                if not os.path.exists(edited_raw):
+                    st.error(f"تفاصيل خطأ FFmpeg:\n{res.stderr[-500:]}")
+                    st.stop()
                 
             else:
                 subprocess.run([FFMPEG_BIN, "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "22050", "-ac", "1", audio_path], creationflags=no_win)
@@ -160,11 +163,15 @@ if uploaded_file is not None:
                 
                 sub_style = "FontName=Tahoma,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H95000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=70"
                 escaped_srt = srt_path.replace("\\", "/").replace(":", "\\:")
-                subprocess.run([
+                res_sub = subprocess.run([
                     FFMPEG_BIN, "-y", "-i", edited_raw,
                     "-vf", f"subtitles='{escaped_srt}':force_style='{sub_style}'",
                     "-preset", "fast", "-crf", "20", "-c:a", "copy", output_path
-                ], creationflags=no_win)
+                ], capture_output=True, text=True, encoding="utf-8", errors="ignore", creationflags=no_win)
+                
+                if not os.path.exists(output_path):
+                    st.warning("تعذر دمج الترجمة، تم حفظ الفيديو بدون ترجمة.")
+                    os.rename(edited_raw, output_path)
             elif os.path.exists(edited_raw):
                 os.rename(edited_raw, output_path)
             
