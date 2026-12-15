@@ -5,14 +5,13 @@ import subprocess
 import tempfile
 import os
 import sys
-import json
+import re
 from faster_whisper import WhisperModel
 import arabic_reshaper
 from bidi.algorithm import get_display
 
 BASE_DIR = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
 FFMPEG_BIN = os.path.join(BASE_DIR, "ffmpeg.exe") if os.path.exists(os.path.join(BASE_DIR, "ffmpeg.exe")) else "ffmpeg"
-FFPROBE_BIN = os.path.join(BASE_DIR, "ffprobe.exe") if os.path.exists(os.path.join(BASE_DIR, "ffprobe.exe")) else "ffprobe"
 
 st.set_page_config(page_title="مونتاج العزاء الحسيني Pro", layout="centered")
 
@@ -32,13 +31,21 @@ option = st.radio(
 add_captions = st.checkbox("كتابة أبيات الرادود تلقائياً على الفيديو (دقة عالية)", value=True)
 
 def get_video_info(path):
-    cmd = [FFPROBE_BIN, "-v", "quiet", "-print_format", "json", "-show_streams", path]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    data = json.loads(res.stdout)
-    for s in data.get("streams", []):
-        if s.get("codec_type") == "video":
-            return int(s["width"]), int(s["height"]), float(s.get("duration", 0))
-    return 1920, 1080, 0
+    no_win = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+    cmd = [FFMPEG_BIN, "-i", path]
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore", creationflags=no_win)
+    output = res.stderr
+    
+    w, h, dur = 1920, 1080, 30.0
+    dim_match = re.search(r"Video:.*?\s(\d{3,4})x(\d{3,4})", output)
+    if dim_match:
+        w, h = int(dim_match.group(1)), int(dim_match.group(2))
+        
+    dur_match = re.search(r"Duration:\s(\d+):(\d+):(\d+\.\d+)", output)
+    if dur_match:
+        hrs, mins, secs = float(dur_match.group(1)), float(dur_match.group(2)), float(dur_match.group(3))
+        dur = hrs * 3600 + mins * 60 + secs
+    return w, h, dur
 
 def find_best_moments(audio_path, clip_duration=60, top_n=3):
     with wave.open(audio_path, 'rb') as wf:
@@ -76,7 +83,6 @@ def format_srt_time(seconds):
 
 @st.cache_resource
 def load_whisper():
-    # نموذج small عالي الدقة مضبوط على 4 أنوية لمعالج i7
     return WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=4)
 
 def generate_arabic_srt(audio_file, srt_file):
@@ -94,7 +100,9 @@ if uploaded_file is not None:
     if st.button("بدء المونتاج الاحترافي 🚀"):
         with st.spinner("جاري المونتاج بدقة Full HD وتفريغ أبيات الرادود... يرجى الانتظار"):
             work_dir = tempfile.mkdtemp()
-            video_path = os.path.join(work_dir, uploaded_file.name)
+            # حفظ الفيديو باسم إنجليزي مؤقت لتجنب أي مشاكل مع المسارات العربية في ffmpeg
+            ext = os.path.splitext(uploaded_file.name)[1] or ".mp4"
+            video_path = os.path.join(work_dir, f"input_video{ext}")
             with open(video_path, "wb") as f:
                 f.write(uploaded_file.getbuffer())
                 
@@ -111,7 +119,6 @@ if uploaded_file is not None:
                 crop_filter = "crop=ih*(9/16):ih," if w > h else ""
                 fade_out_start = max(1.0, total_dur - 1.0)
                 
-                # دقة Full HD 1080x1920 + زووم سينمائي ناعم + فلتر لوني داكن مهيّب
                 vf_base = (
                     f"{crop_filter}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
                     f"zoompan=z='min(zoom+0.0004,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=30,"
