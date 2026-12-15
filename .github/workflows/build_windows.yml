@@ -17,19 +17,18 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Dependencies
+      - name: Install FFmpeg via Chocolatey
+        run: |
+          choco install ffmpeg -y
+          $ffmpegPath = (Get-Command ffmpeg.exe).Source
+          $ffprobePath = (Get-Command ffprobe.exe).Source
+          Copy-Item $ffmpegPath -Destination .
+          Copy-Item $ffprobePath -Destination .
+
+      - name: Install Python Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller streamlit scipy numpy faster-whisper arabic-reshaper python-bidi
-
-      - name: Download FFmpeg for Windows
-        run: |
-          curl.exe -L -o ffmpeg.zip https://gyan.dev
-          Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg_temp -Force
-          $ffmpegExe = Get-ChildItem -Path ffmpeg_temp -Filter ffmpeg.exe -Recurse | Select-Object -First 1
-          $ffprobeExe = Get-ChildItem -Path ffmpeg_temp -Filter ffprobe.exe -Recurse | Select-Object -First 1
-          Copy-Item $ffmpegExe.FullName -Destination .
-          Copy-Item $ffprobeExe.FullName -Destination .
 
       - name: Build Executable
         run: |
